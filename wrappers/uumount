@@ -1,0 +1,81 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+. lib.sh
+
+_usage() {
+	cat <<EOF
+Usage: $0 [DIRECTORY|DEVICE ...]
+EOF
+}
+
+
+#
+# args
+#
+
+declare -A _args=(
+	[-h|--help]=ARG_USAGE
+	[--]=ARGS
+)
+parse_args _args "$@" || usage
+[[ ! $ARG_USAGE ]] || usage
+
+
+#
+# main
+#
+
+rc=0
+did=0
+
+declare -a PATHS
+for arg in "${ARGS[@]}"; do
+	arg="$(realpath -e "$arg")" || { rc=1; continue; }
+	PATHS+=( "$arg" )
+done
+cd /
+
+for arg in "${PATHS[@]}"; do
+	unset kind pairs bdev mountpoint
+
+	if [[ -b "$arg" ]]; then
+		kind=bdev
+		bdev="$arg"
+	elif [[ -e "$arg" ]]; then
+		pairs="$(findmnt --pairs --shell --first-only --nofsroot --target "$arg" --output SOURCE,FSTYPE,TARGET)" || { rc=$?; continue; }
+		eval "$pairs"
+		if [[ -b "$SOURCE" ]]; then
+			kind=bdev
+			bdev="$SOURCE"
+		elif [[ $FSTYPE == fuse.* ]]; then
+			kind=fuse
+			mountpoint="$TARGET"
+		else
+			err "${arg@Q} does not point to a physical or FUSE filesystem"
+			rc=1
+			continue
+		fi
+	else
+		err "${arg@Q} is neither a block device nor a path to an existing file"
+		rc=1
+		continue
+	fi
+
+	case "$kind" in
+	bdev)
+		_trace udisksctl unmount -b "$bdev" || { rc=$?; continue; } ;;
+	fuse)
+		_trace fusermount -u "$mountpoint" || { rc=$?; continue; } ;;
+	*)
+		die "Internal error: ${arg@Q} is unknown type ${kind@Q}"
+	esac
+	did=1
+done
+
+if (( !rc && !did )); then
+	die "nothing to do"
+fi
+
+exit $rc
