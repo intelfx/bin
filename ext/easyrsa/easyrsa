@@ -262,7 +262,12 @@ Usage: easyrsa [ OPTIONS.. ] <COMMAND> <TARGET> [ cmd-opts.. ]"
 
 		opts="
       * nopass  - Do not encrypt the private key (Default: encrypted)
-                  (Equivalent to global option '--nopass|--no-pass')"
+                  (Equivalent to global option '--nopass|--no-pass')
+      * DNS:<SAN>, IP:<SAN>, email:<SAN>, ...
+                - Add a subjectAltName. This option can be used more
+                  than once, but cannot be combined with global option
+                  '--san|--subject-alt-name'.
+                  For more, see: 'easyrsa help san'"
 	;;
 	inline)
 		text="
@@ -560,7 +565,12 @@ Usage: easyrsa [ OPTIONS.. ] <COMMAND> <TARGET> [ cmd-opts.. ]"
       * DNS:alternate.example.net
       * DNS:primary.example.net,DNS:alternate.example.net
       * IP:203.0.113.29
-      * email:alternate@example.net"
+      * email:alternate@example.net
+
+      Commands 'build-*-full' also accept SAN_FORMAT_STRING as
+      command options, instead of global option --san:
+
+      * build-server-full server1 DNS:server1 DNS:serverA IP:10.0.0.1"
 	;;
 	--copy-ext|copy-ext|copyext)
 		text_only=1
@@ -2880,6 +2890,7 @@ Run easyrsa without commands for usage and commands."
 	req_out="$EASYRSA_PKI/reqs/$name.req"
 	key_out="$EASYRSA_PKI/private/$name.key"
 	crt_out="$EASYRSA_PKI/issued/$name.crt"
+	unset -v user_san
 
 	# function opts support
 	while [ "$1" ]; do
@@ -2887,10 +2898,28 @@ Run easyrsa without commands for usage and commands."
 			nopass)
 				[ "$prohibit_no_pass" ] || EASYRSA_NO_PASS=1
 				;;
+			DNS:*|IP:*|email:*|URI:*|RID:*|dirName:*|otherName:*)
+				user_san="${user_san:+"${user_san}, "}$1"
+				;;
 			*) user_error "Unknown command option: '$1'"
 		esac
 		shift
 	done
+
+	# Add SAN from command options, same as option --san
+	if [ "$user_san" ]; then
+		if print "$EASYRSA_EXTRA_EXTS" | grep -q '^subjectAltName'
+		then
+			user_error "\
+Command option SAN cannot be combined with global option --san
+or with subjectAltName in EASYRSA_EXTRA_EXTS."
+		fi
+
+		EASYRSA_SAN="$user_san"
+		EASYRSA_EXTRA_EXTS="\
+$EASYRSA_EXTRA_EXTS
+subjectAltName = $EASYRSA_SAN"
+	fi
 
 	# abort on existing req/key/crt files
 	err_exists="\
