@@ -1,3 +1,10 @@
 #!/bin/bash
 
-exec systemd-nspawn --settings=false -U --resolv-conf=replace-host --bind /var/cache/pacman/pkg:/var/cache/pacman/pkg:idmap --bind /etc/pacman.d/mirrorlist:/etc/pacman.d/mirrorlist:idmap "$@"
+exec systemd-nspawn \
+	--settings=false \
+	--resolv-conf=replace-host \
+	--bind /var/cache/pacman/pkg:/var/cache/pacman/pkg \
+	--bind /var/cache/pacman/repo:/var/cache/pacman/repo \
+	--bind /etc/pacman.d/mirrorlist:/etc/pacman.d/mirrorlist \
+	--bind /etc/pacman.d/pacserve:/etc/pacman.d/pacserve \
+	"$@"
