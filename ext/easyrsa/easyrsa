@@ -21,16 +21,16 @@ NOTE: Global options MUST be provided before the command.
 Global options:
 
 --version       : Prints EasyRSA version and build information
---verbose|-v    : Enable verbose output
 --batch|-b      : Set automatic (no-prompts when possible) mode
 --silent|-s     : Disable all warnings, notices and information
 --silent-ssl|-S : Silence SSL output (Requires batch mode)
+--verbose|-v    : Enable verbose output
 
---nopass|no-pass: Do not use passwords
+--nopass        : Do not use passwords
                   Can NOT be used with --passin or --passout
 --passin=ARG    : Set -passin ARG for openssl (eg: pass:xEasyRSAy)
 --passout=ARG   : Set -passout ARG for openssl (eg: pass:xEasyRSAy)
---rawca|raw-ca  : Build CA with password via RAW SSL input
+--rawca         : Build CA with password via RAW SSL input
 
 --pki=DIR       : Declare the PKI directory
                   (Default PKI directory is sub-directory 'pki')
@@ -39,14 +39,14 @@ Global options:
                   (Default vars file is in the current working PKI)
 
 --umask=ARG     : Define a UMASK (Default 077)
---no-umask      : Do not use a UMASK, fall back to file system default.
+--noumask       : Do not use a UMASK, fall back to file system default.
 --ssl-cnf=FILE  : Define a specific OpenSSL config file for Easy-RSA to use
                   (Default config file is in the EasyRSA PKI directory)
 --force-safe-ssl: Always generate a safe SSL config file
                   (Default: Generate Safe SSL config once per instance)
 --force-vars    : Ignore known errors in 'vars' file
---no-lockfile   : Disable lock-file (Useful for read-only PKI)
---no-inline     : Disable inline file creation
+--nolockfile    : Disable lock-file (Useful for read-only PKI)
+--noinline      : Disable inline file creation
 --tmp-dir=DIR   : Declare the temporary directory
                   (Default temporary directory is the EasyRSA PKI directory)
 --keep-tmp=NAME : Keep the original temporary session by name: NAME
@@ -56,7 +56,7 @@ Global options:
 Certificate & Request options: (these impact cert/req field values)
 
 --text          : Create certificate requests with human readable text
---notext|no-text: Create certificates without human readable text
+--notext        : Create certificates without human readable text
 --days=#        : Sets the signing validity to the specified number of days
                   Applies to other commands. For details, see: 'help days'
 --startdate=DATE: Sets the SSL option '-startdate' (Format '[YY]YYMMDDhhmmssZ')
@@ -64,7 +64,7 @@ Certificate & Request options: (these impact cert/req field values)
 
 --digest=ALG    : Digest to use in the requests & certificates
 --keysize=#     : Size in bits of keypair to generate (RSA Only)
---use-algo=ALG  : Crypto alg to use: choose rsa (default), ec or ed
+--algo=ALG      : Crypto algorithm to use: choose rsa (default), ec or ed
 --curve=NAME    : For elliptic curve, sets the named curve
                   (Default: algo ec: secp384r1, algo ed: ed25519)
                   (--use-algo and --curve can be used to configure 'init-pki')
@@ -94,8 +94,8 @@ Certificate & Request options: (these impact cert/req field values)
 Distinguished Name mode:
 
 --dn-mode=MODE  : Distinguished Name mode to use 'cn_only' (Default) or 'org'
---cn, --cn-only : Equivalent to '--dn-mode=cn_only'
---dn, --org     : Equivalent to '--dn-mode=org'
+--cn|--cn-only  : Equivalent to '--dn-mode=cn_only'
+--dn|--org      : Equivalent to '--dn-mode=org'
 
 --req-cn=NAME   : Request commonName
 
@@ -145,6 +145,8 @@ Command list:
   show-renew <file_name_base> (Optional)
   verify-cert <file_name_base>
   import-req <request_file_path> <short_name_base>
+  import-ca <DIR/FILE_NAME>
+  import-tls-key <DIR/FILE_NAME>
   export-p1 <file_name_base> [ cmd-opts ]
   export-p7 <file_name_base> [ cmd-opts ]
   export-p8 <file_name_base> [ cmd-opts ]
@@ -264,10 +266,10 @@ Usage: easyrsa [ OPTIONS.. ] <COMMAND> <TARGET> [ cmd-opts.. ]"
       * nopass  - Do not encrypt the private key (Default: encrypted)
                   (Equivalent to global option '--nopass|--no-pass')
       * DNS:<SAN>, IP:<SAN>, email:<SAN>, ...
-                - add a subjectAltName (this option may be repeated or
-                  accept comma-separated values, but may not be combined
-                  with the global '--san/--subject-alt-name=' option).
-                  For more info and syntax, see: 'easyrsa help altname'"
+                - Add a subjectAltName. This option can be used more
+                  than once, but cannot be combined with global option
+                  '--san|--subject-alt-name'.
+                  For more, see: 'easyrsa help san'"
 	;;
 	inline)
 		text="
@@ -416,6 +418,43 @@ Usage: easyrsa [ OPTIONS.. ] <COMMAND> <TARGET> [ cmd-opts.. ]"
       Example usage:
         import-req /some/where/bob_request.req bob"
 	;;
+	import-ca)
+		text="
+* import-ca <DIR/FILE_NAME>
+
+      Import a CA certificate from '<DIR/FILE_NAME>'
+
+      Add the specified file to the 'pki/inline/external-ca.list' file,
+      for use by OpenVPN inline files. Allows multiple external CAs.
+
+      The 'pki/inline/external-ca.list' file is automatically added
+      to all new inline files, within the <ca>..</ca> tags.
+
+      This allows OpenVPN inline support for PKIs with independent CAs,
+      Sub CAs or cross-signed CAs.
+
+      The <DIR/FILE_NAME> is imported WITHOUT X509/CA verification.
+
+      Example usage:
+        import-ca '/another/pki/ca.crt'"
+	;;
+	import-tls-key)
+		text="
+* import-tls-key <DIR/FILE_NAME>
+
+      Import an OpenVPN TLS key from '<DIR/FILE_NAME>'
+
+      Copy the specified file to 'pki/private/easyrsa-tls.key' file,
+      for use by OpenVPN inline files.
+
+      The 'pki/private/easyrsa-tls.key' file is automatically added
+      to all new inline files, within the <tls-*>..</tls-*> tags.
+
+      The <DIR/FILE_NAME> is imported WITHOUT verification.
+
+      Example usage:
+        import-tls-key '/another/pki/private/easyrsa-tls.key'"
+	;;
 	export-p12)
 		text="
 * export-p12 <file_name_base> [ cmd-opts ]
@@ -530,12 +569,10 @@ Usage: easyrsa [ OPTIONS.. ] <COMMAND> <TARGET> [ cmd-opts.. ]"
       * IP:203.0.113.29
       * email:alternate@example.net
 
-      Additionally, SANs may be directly provided as command options
-      to the build-{server,client,serverClient}-full commands, either
-      in a comma-separated format or as repeating options
-      (in this case, --subject-alt-name= must not be used):
+      Commands 'build-*-full' also accept SAN_FORMAT_STRING as
+      command options, instead of global option --san:
 
-      * build-server-full example DNS:alternate.example.net IP:203.0.113.29"
+      * build-server-full server1 DNS:server1 DNS:serverA IP:10.0.0.1"
 	;;
 	--copy-ext|copy-ext|copyext)
 		text_only=1
@@ -852,22 +889,17 @@ easyrsa_random() {
 	die "easyrsa_random failed"
 } # => easyrsa_random()
 
-# Set clobber on|off
+# Set noclobber on|off
 set_no_clobber() {
+	verbose "${2:-undefined}; set_no_clobber; $1"
 	case "$1" in
 		on)
-			if [ "$easyrsa_host_os" = win ]; then
-				set -o noclobber && return
-			else
-				set -C && return
-			fi
+			set -o noclobber && return
+			set -C && return
 		;;
 		off)
-			if [ "$easyrsa_host_os" = win ]; then
-				set +o noclobber && return
-			else
-				set +C && return
-			fi
+			set +o noclobber && return
+			set +C && return
 		;;
 		*)
 			: # drop to error
@@ -878,14 +910,15 @@ set_no_clobber() {
 # Create lock-file
 create_lock_file() {
 	# Force noclobber
-	set_no_clobber on
+	set_no_clobber on create_lock_file
 
 	# Create lock-file from PID
 	[ "$1" ] || die "create_lock_file - input"
 	print "$$" 2>/dev/null 1>"$1" || return 1
+	verbose "create_lock_file; CREATED '$1'"
 
 	# unset noclobber
-	set_no_clobber off
+	set_no_clobber off create_lock_file
 } # => create_lock_file()
 
 # Remove lock-file, if lock_data matches PID
@@ -951,25 +984,26 @@ easyrsa_mktemp() {
 	[ -d "$secured_session" ] || die "\
 easyrsa_mktemp - Temporary session undefined (--tmp-dir)"
 
+	# Force noclobber
+	set_no_clobber on easyrsa_mktemp
+
 	# Create shotfile
 	for high in 0 1; do
 		for low in 0 1 2 3 4 5 6 7 8 9; do
 			shotfile="${secured_session}/temp.${high}${low}"
 
-			# Force noclobber
-			set_no_clobber on
-
 			# atomic:
 			printf "" 2>/dev/null 1>"$shotfile" || continue
-
-			# unset noclobber
-			set_no_clobber off
 
 			# Assign external temp-file name
 			if force_set_var "$1" "$shotfile"; then
 				# Update counter
 				mktemp_counter="$((mktemp_counter+1))"
 				verbose "easyrsa_mktemp; $1 CREATED: $shotfile"
+
+				# unset noclobber
+				set_no_clobber off easyrsa_mktemp
+
 				return
 			else
 				die "easyrsa_mktemp - force_set_var $1 failed"
@@ -1012,7 +1046,7 @@ Temporary session not preserved."
 			else
 				# create temp-snapshot
 				keep_tmp="$EASYRSA_TEMP_DIR/tmp/$EASYRSA_KEEP_TEMP"
-				mkdir -p "${EASYRSA_TEMP_DIR}/tmp/${keep_tmp}" || die \
+				mkdir -p "${keep_tmp}" || die \
 					"cleanup() - Failed to create '${keep_tmp}' directory."
 
 				rm -rf "$keep_tmp"
@@ -1094,6 +1128,7 @@ and then try running the easyrsa command again."
 	fi
 
 	# if 'cleanup' is called without 'ok' then an error occurred
+	print "*** Easy-RSA has encountered a FATAL error, please report this."
 	verbose "Exit: Final Fail = true"
 	exit 1 # Exit: Final Fail, unknown error
 } # => cleanup()
@@ -1368,28 +1403,15 @@ verify_ca_init() {
 	verify_ca_help_note="\
 Run easyrsa without commands for usage and command help."
 
-	unset -v is_test is_certonly
-	while [ "$1" ]; do
-		case "$1" in
-			test) is_test=1 ;;
-			certonly) is_certonly=1 ;;
-			*) die "Internal error: unknown option: '$1'" ;;
-		esac
-		shift
-	done
-
-	files="ca.crt private/ca.key index.txt serial"
-	[ -n "${is_certonly}" ] && files="ca.crt"
-
 	# Verify expected files are present.
 	# Allow files to be regular files (or symlinks),
 	# but also pipes, for flexibility with ca.key
-	for i in $files; do
+	for i in ca.crt private/ca.key index.txt serial; do
 		if [ ! -f "$EASYRSA_PKI/$i" ] && \
 			[ ! -p "$EASYRSA_PKI/$i" ]
 		then
 			# Used by usage() and export-p12/p7
-			[ -n "$is_test" ] && return 1
+			[ "$1" = "test" ] && return 1
 
 			user_error "\
 Missing expected CA file: $i
@@ -1402,8 +1424,7 @@ $verify_ca_help_note"
 
 	# When operating in 'test' mode, return success.
 	# test callers don't care about CA-specific dir structure
-	[ -n "$is_test" ] && return 0
-	[ -n "$is_certonly" ] && return 0
+	[ "$1" = "test" ] && return 0
 
 	# verify expected CA-specific dirs:
 	for i in issued certs_by_serial; do
@@ -1419,6 +1440,10 @@ $verify_ca_help_note"
 # init-pki backend:
 init_pki() {
 	verbose "BEGIN: algo: '$EASYRSA_ALGO' | curve: '$EASYRSA_CURVE'"
+
+	# Install any user-specified vars file as pki/vars, unmodified
+	user_vars_file="$EASYRSA_VARS_FILE"
+	init_opts="$*"
 
 	# Parse options for algo/curve - overwrite defaults
 	while [ "$1" ]; do
@@ -1478,6 +1503,25 @@ init_pki() {
 		*) die "Auto-configuration, Unknown EASYRSA_ALGO: '$EASYRSA_ALGO'"
 	esac
 
+	# Never auto-configure a user-specified vars file
+	if [ "$user_vars_file" ]; then
+		if [ "$init_opts" ] || [ "$auto_algo" ]; then
+			user_error "\
+Algorithm options cannot be used when a custom vars file is provided:
+* $user_vars_file
+
+Set EASYRSA_ALGO and EASYRSA_CURVE in the vars file instead."
+		fi
+
+		[ -f "$user_vars_file" ] || user_error "\
+Missing vars file:
+* $user_vars_file"
+
+		# Read it now, because it may be inside the PKI
+		user_vars_data="$(cat "$user_vars_file")" || \
+			die "init_pki() - Failed to read '$user_vars_file'"
+	fi
+
 	# If EASYRSA_PKI exists, confirm before deletion
 	if [ -d "$EASYRSA_PKI" ]; then
 		confirm "Confirm removal: " "yes" "
@@ -1519,6 +1563,12 @@ and initialize a fresh PKI here. $auto_algo"
 				die "sed auto-vars"
 	esac
 
+	# Install user-specified vars file
+	if [ "$user_vars_file" ]; then
+		print "$user_vars_data" > "$EASYRSA_PKI"/vars || \
+			die "init_pki() - Failed to create vars"
+	fi
+
 	# User notice
 	notice "\
 'init-pki' complete; you may now create a CA or requests.
@@ -1526,14 +1576,27 @@ and initialize a fresh PKI here. $auto_algo"
 Your newly created PKI dir is:
 * $EASYRSA_PKI"
 
-	# Select and show Auto-configured vars file
-	unset -v EASYRSA_NO_VARS
-	select_vars
-	if [ "$EASYRSA_VARS_FILE" ]; then
-		information "\
+	# Select and show vars file
+	# Unset $EASYRSA_VARS_FILE as we should have copied it into the PKI
+	unset -v EASYRSA_NO_VARS EASYRSA_VARS_FILE
+
+	if select_vars; then
+		if [ "$user_vars_file" ]; then
+			information "\
+Using Easy-RSA 'vars' file:
+* ${EASYRSA_VARS_FILE}
+Installed from:
+* ${user_vars_file}${NL}"
+		elif [ "$EASYRSA_VARS_FILE" = "$EASYRSA_PKI"/vars ]; then
+			information "\
 IMPORTANT: PKI algorithm is $auto_algo${NL}
 Using Easy-RSA Auto-configured 'vars' file:
 * ${EASYRSA_VARS_FILE}${NL}"
+		else
+			information "\
+Using Easy-RSA 'vars' configuration:
+* ${EASYRSA_VARS_FILE}${NL}"
+		fi
 	fi
 } # => init_pki()
 
@@ -2028,6 +2091,15 @@ Conflicting certificate exists at:
 				-out "$selfsign_params_file" || \
 					die "self_sign - params-file failed"
 
+			# OpenSSL for Windows cannot load bash style file name
+			# as the -newkey "$newkey_params"
+			# eg:      -newkey ec:/c/Users/me/foo.txt
+			# becomes: -newkey ec:/Users/me/foo.txt
+			if [ "$OS" = Windows_NT ]; then
+				selfsign_params_file="${selfsign_params_file#/?}"
+				verbose "selfsign_params_file: $selfsign_params_file"
+			fi
+
 			newkey_params="$EASYRSA_ALGO":"$selfsign_params_file"
 			;;
 		ed)
@@ -2080,7 +2152,7 @@ Conflicting certificate exists at:
 		-newkey "$newkey_params" \
 		-keyout "$tmp_key_out" \
 		-out "$tmp_crt_out" \
-		-subj "/CN=$file_name_base" \
+		${EASYRSA_BATCH:+ -batch} \
 		${EASYRSA_TEXT_ON:+ -text} \
 		${EASYRSA_NO_PASS:+ "$no_password"} \
 		${EASYRSA_PASSIN:+ -passin "$EASYRSA_PASSIN"} \
@@ -2275,6 +2347,15 @@ $EASYRSA_EXTRA_EXTS"
 			;;
 		ec)
 			# Elliptic curve parameters-file
+			# OpenSSL for Windows cannot load bash style file name
+			# as the -newkey "$newkey_params"
+			# eg:      -newkey ec:/c/Users/me/foo.txt
+			# becomes: -newkey ec:/Users/me/foo.txt
+			if [ "$OS" = Windows_NT ]; then
+				EASYRSA_ALGO_PARAMS="${EASYRSA_ALGO_PARAMS#/?}"
+				verbose "EASYRSA_ALGO_PARAMS: $EASYRSA_ALGO_PARAMS"
+			fi
+
 			algo_opts="$EASYRSA_ALGO:$EASYRSA_ALGO_PARAMS"
 			;;
 		ed)
@@ -2325,7 +2406,7 @@ sign_req() {
 	case "$crt_type" in
 		ca)
 			# Inline file not required for signing a sub CA
-			EASYRSA_DISABLE_INLINE=1
+			EASYRSA_NO_INLINE=1
 		;;
 		server|serverClient|client|codeSigning|email)
 			: # All known types
@@ -2401,8 +2482,9 @@ The certificate request file is not in a valid X509 format:
 	# Randomize Serial number
 	if [ "$EASYRSA_RAND_SN" != no ]; then
 		serial=""
-		check_serial=""
-		unset -v serial_is_unique
+		serial_is_unique=""
+		check_serial="" # set by check_serial_unique(), used for err-msg
+
 		for i in 1 2 3 4 5; do
 			easyrsa_random 16 serial
 
@@ -2741,7 +2823,6 @@ Signing failed (openssl output above may have more detail)"
 
 	# inline file
 	inline_file std "$file_name_base"
-	verbose "inline_file CREATED: $inline_out"
 
 	# Success messages
 	notice "\
@@ -2787,10 +2868,16 @@ check_serial_unique() {
 	# Check for openssl -status of serial number
 	# Always errors out - Do not capture error
 	check_serial="$(
+			if [ "$EASYRSA_FORCE_SAFE_SSL" ]; then
+				: # Use the previously exported safe OPENSSL_CONF
+			else
+				export OPENSSL_CONF="$EASYRSA_SSL_CONF"
+			fi
 			"$EASYRSA_OPENSSL" ca -status "$1" 2>&1
 		)" || :
 
 	# Check for duplicate serial in CA db
+	unique_serial_true=
 	case "$check_serial" in
 		(*"not present in db"*)
 			unique_serial_true=1
@@ -2802,7 +2889,6 @@ check_serial_unique() {
 			die "check_serial_unique(): Duplicate Subject conflict"
 			;;
 		*)
-			unique_serial_true=
 			verbose "check_serial_unique; unique_serial=false"
 	esac
 
@@ -2850,26 +2936,27 @@ Run easyrsa without commands for usage and commands."
 			nopass)
 				[ "$prohibit_no_pass" ] || EASYRSA_NO_PASS=1
 				;;
-			IP:*|DNS:*|email:)
-				user_san="${user_san:+"${user_san},"}$1"
+			DNS:*|IP:*|email:*|URI:*|RID:*|dirName:*|otherName:*)
+				user_san="${user_san:+"${user_san}, "}$1"
 				;;
 			*) user_error "Unknown command option: '$1'"
 		esac
 		shift
 	done
 
-	# append SAN from command options, if present
-	if [ -n "$user_san" ]; then
-		if printf "%s" "$EASYRSA_EXTRA_EXTS" | grep -q '^subjectAltName'
+	# Add SAN from command options, same as option --san
+	if [ "$user_san" ]; then
+		if print "$EASYRSA_EXTRA_EXTS" | grep -q '^subjectAltName'
 		then
 			user_error "\
-Both --san/--subject-alt-name= global option and '<type>:<SAN>' command option
-were provided. Please use at most one."
+Command option SAN cannot be combined with global option --san
+or with subjectAltName in EASYRSA_EXTRA_EXTS."
 		fi
 
-		export EASYRSA_EXTRA_EXTS="\
+		EASYRSA_SAN="$user_san"
+		EASYRSA_EXTRA_EXTS="\
 $EASYRSA_EXTRA_EXTS
-subjectAltName = $user_san"
+subjectAltName = $EASYRSA_SAN"
 	fi
 
 	# abort on existing req/key/crt files
@@ -2946,6 +3033,7 @@ inline_file() {
 	tls_source="$EASYRSA_PKI"/private/easyrsa-tls.key
 	old_tls_key_file="$EASYRSA_PKI"/easyrsa-keepsafe-tls.key
 	dh_params_source="$EASYRSA_PKI"/dh.pem
+	external_ca_list="$EASYRSA_PKI"/inline/external-ca.list
 
 	# make inline dir
 	mkdir -p "$EASYRSA_PKI"/inline/private || \
@@ -3041,7 +3129,7 @@ $(cat "$crt_source")
 		# strip prefix
 		inline_crt_CN="${inline_crt_CN#*= }"
 	else
-		inline_incomplete=1
+		inline_incomplete="Missing certificate"
 		crt_data="\
 # When you recieve your signed certificate place it in the
 # 'pki/issued' sub-dir of your PKI and use command 'inline'
@@ -3063,7 +3151,7 @@ $(cat "$crt_source")
 $(cat "$key_source")
 </key>"
 	else
-		inline_incomplete=1
+		inline_incomplete="Missing private key"
 		key_data="\
 # When you recieve your key place it in the
 # 'pki/private' sub-dir of your PKI and use command 'inline'
@@ -3075,6 +3163,7 @@ $(cat "$key_source")
 
 	# CA certificate
 	ca_data=
+	ext_ca_data=
 	case "$inline_crt_type" in
 		# OpenVPN 2.5 or older does not support --peer-fingerprint
 		# Easy-RSA does not support old OpenVPN because it is not
@@ -3091,12 +3180,18 @@ $(cat "$key_source")
 		;;
 		*)
 			if [ -f "$ca_source" ]; then
+				# External CA
+				if [ -f "$external_ca_list" ]; then
+					ext_ca_data="${NL}$(cat "$external_ca_list")"
+				fi
+
+				# Standard CA
 				ca_data="\
 <ca>
-$(cat "$ca_source")
+$(cat "$ca_source")${ext_ca_data}
 </ca>"
 			else
-				inline_incomplete=1
+				inline_incomplete="Missing CA"
 				ca_data="\
 # When you recieve your CA certificate place it in the
 # 'pki' sub-dir of your PKI and use command 'inline'
@@ -3119,7 +3214,7 @@ $(cat "$ca_source")
 $(cat "$dh_params_source")
 </dh>"
 			else
-				inline_incomplete=1
+				inline_incomplete="Missing dh-params"
 				dh_params_data="${NL}
 # <dh>
 # * Paste your Diffie-Hellman parameters file here *
@@ -3180,11 +3275,11 @@ dh none"
 ${tls_key_data}
 </${tls_key_label}>"
 			else
-				inline_incomplete=1
+				inline_incomplete="Unknown TLS Key"
 				tls_data="# Easy-RSA TLS Key not recognised!"
 			fi
 		else
-			inline_incomplete=1
+			inline_incomplete="Missing TLS Key, see 'easyrsa help gen-tls'"
 			tls_data="# Easy-RSA TLS Key not found!"
 		fi
 	fi
@@ -3196,10 +3291,10 @@ ${tls_key_data}
 		client|self-signed-client)
 			key_direction="key-direction 1" ;;
 		*)
-		verbose "inline: Unsupported cert-type: $inline_crt_type"
-		tls_key_label=
-		key_direction=
-		tls_data="# No TLS Key support for cert-type: $inline_crt_type"
+			tls_key_label=
+			key_direction=
+			tls_data="# No TLS Key support for cert-type: $inline_crt_type"
+			verbose "inline: Unsupported cert-type: $inline_crt_type"
 	esac
 
 	# Add --key-direction for TLS-AUTH
@@ -3276,8 +3371,15 @@ $crt_fingerprint"
 
 		# move tmp-file to list file
 		if [ -z "$pfp_error_msg" ]; then
+			# back up the current pfp list
+			if [ -f "$pfp_list_file" ]; then
+				rm -f "$pfp_list_file".old
+				mv "$pfp_list_file" "$pfp_list_file".old || \
+					pfp_error_msg="${pfp_error_msg}move 1 Failed!${NL}"
+			fi
+
 			mv "$pfp_list_tmp" "$pfp_list_file" || \
-				pfp_error_msg="${pfp_error_msg}move Failed!${NL}"
+				pfp_error_msg="${pfp_error_msg}move 2 Failed!${NL}"
 		fi
 
 		# user info
@@ -3294,12 +3396,15 @@ Updated the '$inline_crt_type' peer-fingerprint list at:
 	if [ "$inline_incomplete" ]; then
 		warn "\
 INCOMPLETE Inline file created:
-* $inline_out"
+* $inline_out
+
+$inline_incomplete"
 	else
 		notice "\
 Inline file created:
 * $inline_out"
 	fi
+	verbose "inline_file; COMPLETED"
 } # => inline_file()
 
 # revoke backend
@@ -3744,6 +3849,101 @@ Request successfully imported with short-name: $short_name
 This request is now ready to be signed."
 } # => import_req()
 
+# import external CA to pki/inline/external-ca.list
+# for use by intermediate CA, inline files
+import_ca() {
+	# pull passed paths
+	in_ext_ca="$1"
+
+	# CA file must exist
+	[ -f "$in_ext_ca" ] || user_error "\
+Missing file: '$in_ext_ca'"
+
+	verify_file x509 "$in_ext_ca" || user_error "\
+The certificate file is not in a valid X509 format:
+* $in_ext_ca"
+
+	# External CA list file
+	external_ca_list="$EASYRSA_PKI"/inline/external-ca.list
+
+	# Create 'pki/inline' directory
+	mkdir -p "$EASYRSA_PKI"/inline || \
+		die "import_ca() - failed to create 'inline' directory."
+
+	# tmp-file for imported CA
+	ext_ca_tmp=
+	easyrsa_mktemp ext_ca_tmp
+
+	# Write External CA data to tmp-file
+	# LibreSSL issue: https://github.com/libressl/portable/issues/1228
+	# opts support
+	cert_opts=
+	name_opts="utf8,sep_multiline,space_eq,lname,align"
+	if [ "$ssl_lib_name" = libressl ]; then
+		verbose "Extract full text CA for _$ssl_lib_name_"
+		"$EASYRSA_OPENSSL" x509 -in "$in_ext_ca" \
+			-text -nameopt "$name_opts" -certopt "$cert_opts" \
+			>"$ext_ca_tmp" || \
+				die "import_ca() - OpenSSL failure to process the input"
+	else
+		easyrsa_openssl x509 -in "$in_ext_ca" -out "$ext_ca_tmp" \
+			-text -nameopt "$name_opts" -certopt "$cert_opts" || \
+				die "import_ca() - OpenSSL failure to process the input"
+	fi
+
+	# TODO: Verify Root CA chain
+	# ---------------------------
+
+	# create external CA list file with header
+	if [ ! -f "$external_ca_list" ]; then
+		header="# Easy-RSA Inline file: External CA list"
+		print "$header" >"$external_ca_list" || \
+			die "import_ca() - failed to create list file."
+	fi
+
+	# now import it
+	cat "$ext_ca_tmp" >>"$external_ca_list" || \
+		die "import_ca() - failed to write list file."
+
+	notice "\
+External CA successfully imported into: $external_ca_list"
+} # => import_ca()
+
+# import external TLS Key to pki/private/easyrsa-tls.key
+# for use by inline files
+import_tls_key() {
+	# pull passed paths
+	in_ext_tls_key="$1"
+
+	# imported tls_key file
+	out_ext_tls_key="$EASYRSA_PKI"/private/easyrsa-tls.key
+
+	# in_ext_tls_key file must exist
+	[ -f "$in_ext_tls_key" ] || user_error "\
+Cannot read from missing file: '$in_ext_tls_key'"
+
+	# out_ext_tls_key file must exist
+	[ ! -f "$out_ext_tls_key" ] || user_error "\
+Cannot write to existing file: '$out_ext_tls_key'"
+
+	# Create 'pki/private' directory
+	mkdir -p "$EASYRSA_PKI"/private || \
+		die "import_tls_key() - failed to create 'private' directory."
+
+	# Force noclobber
+	set_no_clobber on import_tls_key
+
+	# now import it
+	cat "$in_ext_tls_key" >"$out_ext_tls_key" || \
+		die "import_tls_key() - failed to import TLS Key."
+
+	# Force noclobber
+	set_no_clobber off import_tls_key
+
+	notice "\
+External TLS Key successfully imported into: $out_ext_tls_key"
+} # => import_tls_key()
+
 # export pkcs#12, pkcs#7, pkcs#8 or pkcs#1
 export_pkcs() {
 	pkcs_type="$1"
@@ -3832,8 +4032,8 @@ Run easyrsa without commands for usage and command help."
 	if [ "$want_ca" ]; then
 		case "$pkcs_type" in
 		p12|p7)
-			# verify_ca_init() here, otherwise not required
-			if verify_ca_init test certonly; then
+			# Only ca.crt is required, not a complete CA
+			if [ -f "$crt_ca" ]; then
 				: # ok
 			else
 				warn "\
@@ -5206,10 +5406,10 @@ Please check the details above are correct, before continuing."
 	notice "\
 CA certificate has been successfully renewed.
 
-Your old CA cerificate has been added to the expired CA list at:
+Your old CA certificate has been added to the expired CA list at:
 * $exp_ca_cert_list
 
-Your renewed CA cerificate is at:
+Your renewed CA certificate is at:
 * $ca_cert_file"
 } # => renew_ca_cert()
 
@@ -5309,11 +5509,11 @@ This file is stored at:
 # Prints CA cert details in a readable format
 show_ca() {
 	# opts support
-	out_opts="no_pubkey,no_sigdump"
+	cert_opts="no_pubkey,no_sigdump"
 	name_opts="utf8,sep_multiline,space_eq,lname,align"
 	while [ "$1" ]; do
 		case "$1" in
-			full) out_opts= ;;
+			full) cert_opts= ;;
 			*) warn "Ignoring unknown command option: '$1'"
 		esac
 		shift
@@ -5326,18 +5526,18 @@ show_ca() {
 	[ -f "$in_file" ] || user_error "\
 No such $type file with a basename of '$name' is present.
 Expected to find this file at:
-$in_file"
+* $in_file"
 
 	verify_file "$format" "$in_file" || user_error "\
 This file is not a valid $type file:
-$in_file"
+* $in_file"
 
 	notice "\
 Showing details for CA certificate, at:
 * $in_file${NL}"
 
-	easyrsa_openssl "$format" -in "$in_file" -noout -text \
-		-nameopt "$name_opts" -certopt "$out_opts" || \
+	easyrsa_openssl "$format" -in "$in_file" -noout \
+		-text -nameopt "$name_opts" -certopt "$cert_opts" || \
 			die "OpenSSL failure to process the input"
 } # => show_ca()
 
@@ -5874,6 +6074,9 @@ Algorithm '$EASYRSA_ALGO' is invalid: Must be 'rsa', 'ec' or 'ed'"
 
 	set_var EASYRSA_MAX_TEMP		1
 
+	# configure EASYRSA_SAN_CRIT for use
+	export EASYRSA_SAN_CRIT="${EASYRSA_SAN_CRIT:+critical,}"
+
 	verbose "default_vars; COMPLETED"
 } # => default_vars()
 
@@ -5999,7 +6202,6 @@ Using Easy-RSA 'vars' configuration:
 		selfsign_eku \
 		internal_batch mv_temp_error \
 		easyrsa_exit_with_error error_info \
-		require_pki require_ca \
 		prompt_restore mktemp_counter
 
 	# Protect $EASYRSA_ALIAS_DAYS from vars abuse
@@ -6196,10 +6398,10 @@ select_x509_type_tmp() {
 	easyrsa_mktemp new_x509_type_file_tmp
 
 	cp "$x509_type_source" "$new_x509_type_file_tmp" || \
-		die "create_x509_type_tmp; copy x509-type failed"
+		die "select_x509_type_tmp; copy x509-type failed"
 
 	verbose "\
-create_x509_type_tmp; new_x509_type_file_tmp = '$new_x509_type_file_tmp'"
+select_x509_type_tmp; new_x509_type_file_tmp = '$new_x509_type_file_tmp'"
 } # => select_x509_type_tmp()
 
 # Write x509 type file to a temp file
@@ -6323,8 +6525,8 @@ write_legacy_file_v2() {
 			create_legacy_stream "$write_type" > "$write_file" || \
 				die "write over-write failed"
 		else
-			# Preserve existing file and fail
-			die "write_legacy_file_v2; over-write BLOCKED for $write_type"
+			# Preserve existing file and continue
+			warn "write_legacy_file_v2; over-write BLOCKED for $write_type"
 		fi
 	# $write_file does not exist, so create it
 	elif [ "$write_file" ]; then
@@ -6421,7 +6623,7 @@ create_legacy_stream() {
 	ca)
 	# ca
 		cat <<- "CREATE_X509_TYPE_CA"
-		basicConstraints = CA:TRUE
+		basicConstraints = critical,CA:TRUE
 		subjectKeyIdentifier = hash
 		authorityKeyIdentifier = keyid:always,issuer:always
 		keyUsage = cRLSign, keyCertSign
@@ -6793,14 +6995,14 @@ print_version() {
 	ssl_version="$(
 			"${EASYRSA_OPENSSL:-openssl}" version 2>/dev/null
 		)"
-		cat << VERSION_TEXT
-EasyRSA Version Information
-Version:     $EASYRSA_version
-Generated:   ~DATE~
-SSL Lib:     ${ssl_version:-undefined}
-Git Commit:  ~GITHEAD~
-Source Repo: https://github.com/OpenVPN/easy-rsa
-VERSION_TEXT
+	cat <<- VERSION_TEXT
+		EasyRSA Version Information
+		Version:     $EASYRSA_version
+		Generated:   ~DATE~
+		SSL Lib:     ${ssl_version:-undefined}
+		Git Commit:  ~GITHEAD~
+		Source Repo: https://github.com/OpenVPN/easy-rsa
+		VERSION_TEXT
 } # => print_version()
 
 
@@ -6823,6 +7025,12 @@ trap "exit 15" 15
 
 # Get host details - No configurable input allowed
 detect_host
+
+# Allow selective use of 'set -e'
+if [ "$EASYRSA_SET_ERREXIT" ]; then
+	set -e || die "Cannot set -e"
+	print "  # ENABLED: shell option errexit"
+fi
 
 # Protect variables from alteration by sourcing vars file
 # undocumented, not designed for use
@@ -6864,11 +7072,11 @@ while :; do
 		--pki-dir|--pki)
 			export EASYRSA_PKI="$val"
 			;;
-		--no-lockfile)
+		--nolockfile|--no-lockfile)
 			empty_ok=1
 			export EASYRSA_NO_LOCKFILE=1
 			;;
-		--no-inline)
+		--noinline|--no-inline)
 			empty_ok=1
 			export EASYRSA_NO_INLINE=1
 			;;
@@ -6878,7 +7086,7 @@ while :; do
 		--umask)
 			export EASYRSA_UMASK="$val"
 			;;
-		--no-umask)
+		--noumask|--no-umask)
 			empty_ok=1
 			export EASYRSA_NO_UMASK=1
 			;;
@@ -6888,7 +7096,7 @@ while :; do
 		--keep-tmp)
 			export EASYRSA_KEEP_TEMP="$val"
 			;;
-		--use-algo)
+		--algo|--use-algo)
 			export EASYRSA_ALGO="$val"
 			;;
 		--keysize)
@@ -6906,10 +7114,12 @@ while :; do
 			export EASYRSA_DN="$val"
 			;;
 		--cn|--cn-only)
-			export EASYRSA_DN="cn_only"
+			empty_ok=1
+			export EASYRSA_DN=cn_only
 			;;
 		--dn|--org)
-			export EASYRSA_DN="org"
+			empty_ok=1
+			export EASYRSA_DN=org
 			;;
 		--req-cn)
 			export EASYRSA_REQ_CN="$val"
@@ -6962,7 +7172,7 @@ while :; do
 			empty_ok=1
 			export EASYRSA_SILENT=1
 			;;
-		--sbatch|--silent-batch)
+		--sb|--sbatch|--silent-batch)
 			empty_ok=1
 			export EASYRSA_SILENT=1
 			export EASYRSA_BATCH=1
@@ -7032,7 +7242,7 @@ while :; do
 			;;
 		--san-crit|--san-critical)
 			empty_ok=1
-			export EASYRSA_SAN_CRIT='critical,'
+			export EASYRSA_SAN_CRIT=1
 			;;
 		--bc-crit|--bc-critical)
 			empty_ok=1
@@ -7096,12 +7306,15 @@ done
 # Be secure with a restrictive umask
 [ "$EASYRSA_NO_UMASK" ] || umask "${EASYRSA_UMASK:=077}"
 
+# DEPRECATED behavior - This will be removed
 # option dependencies
 # Add full --san to extra extensions
+# Do not include EASYRSA_SAN_CRIT
+# If required, an externally set SAN must include 'critical,'
 if [ "$EASYRSA_SAN" ]; then
 	EASYRSA_EXTRA_EXTS="\
 $EASYRSA_EXTRA_EXTS
-subjectAltName = ${EASYRSA_SAN_CRIT}${EASYRSA_SAN}"
+subjectAltName = $EASYRSA_SAN"
 fi
 
 # Set cmd now
@@ -7197,6 +7410,14 @@ case "$cmd" in
 	import-req)
 		require_pki=1; require_ca=""; verify_working_env
 		import_req "$@"
+		;;
+	import-ca)
+		require_pki=1; require_ca=1; verify_working_env
+		import_ca "$@"
+		;;
+	import-tls-key)
+		require_pki=1; require_ca=""; verify_working_env
+		import_tls_key "$@"
 		;;
 	expire)
 		require_pki=1; require_ca=1; verify_working_env
@@ -7312,7 +7533,8 @@ case "$cmd" in
 		*)
 			# Only allow 'type' on command line
 			# Internally, overwrite and file-name is allowed
-			write_legacy_file_v2 "$1" && unset -v EASYRSA_VERBOSE
+			require_pki=""; require_ca=""; verify_working_env
+			write_legacy_file_v2 "$1"
 		esac
 		;;
 	serial|check-serial)
