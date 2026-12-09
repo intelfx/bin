@@ -1441,6 +1441,10 @@ $verify_ca_help_note"
 init_pki() {
 	verbose "BEGIN: algo: '$EASYRSA_ALGO' | curve: '$EASYRSA_CURVE'"
 
+	# Install any user-specified vars file as pki/vars, unmodified
+	user_vars_file="$EASYRSA_VARS_FILE"
+	init_opts="$*"
+
 	# Parse options for algo/curve - overwrite defaults
 	while [ "$1" ]; do
 		case "$1" in
@@ -1499,6 +1503,25 @@ init_pki() {
 		*) die "Auto-configuration, Unknown EASYRSA_ALGO: '$EASYRSA_ALGO'"
 	esac
 
+	# Never auto-configure a user-specified vars file
+	if [ "$user_vars_file" ]; then
+		if [ "$init_opts" ] || [ "$auto_algo" ]; then
+			user_error "\
+Algorithm options cannot be used when a custom vars file is provided:
+* $user_vars_file
+
+Set EASYRSA_ALGO and EASYRSA_CURVE in the vars file instead."
+		fi
+
+		[ -f "$user_vars_file" ] || user_error "\
+Missing vars file:
+* $user_vars_file"
+
+		# Read it now, because it may be inside the PKI
+		user_vars_data="$(cat "$user_vars_file")" || \
+			die "init_pki() - Failed to read '$user_vars_file'"
+	fi
+
 	# If EASYRSA_PKI exists, confirm before deletion
 	if [ -d "$EASYRSA_PKI" ]; then
 		confirm "Confirm removal: " "yes" "
@@ -1540,6 +1563,12 @@ and initialize a fresh PKI here. $auto_algo"
 				die "sed auto-vars"
 	esac
 
+	# Install user-specified vars file
+	if [ "$user_vars_file" ]; then
+		print "$user_vars_data" > "$EASYRSA_PKI"/vars || \
+			die "init_pki() - Failed to create vars"
+	fi
+
 	# User notice
 	notice "\
 'init-pki' complete; you may now create a CA or requests.
@@ -1547,11 +1576,18 @@ and initialize a fresh PKI here. $auto_algo"
 Your newly created PKI dir is:
 * $EASYRSA_PKI"
 
-	# Select (or keep if user-specified) and show vars file
-	unset -v EASYRSA_NO_VARS
+	# Select and show vars file
+	# Unset $EASYRSA_VARS_FILE as we should have copied it into the PKI
+	unset -v EASYRSA_NO_VARS EASYRSA_VARS_FILE
 
 	if select_vars; then
-		if [ "$EASYRSA_VARS_FILE" = "$EASYRSA_PKI"/vars ]; then
+		if [ "$user_vars_file" ]; then
+			information "\
+Using Easy-RSA 'vars' file:
+* ${EASYRSA_VARS_FILE}
+Installed from:
+* ${user_vars_file}${NL}"
+		elif [ "$EASYRSA_VARS_FILE" = "$EASYRSA_PKI"/vars ]; then
 			information "\
 IMPORTANT: PKI algorithm is $auto_algo${NL}
 Using Easy-RSA Auto-configured 'vars' file:
