@@ -1535,14 +1535,20 @@ and initialize a fresh PKI here. $auto_algo"
 Your newly created PKI dir is:
 * $EASYRSA_PKI"
 
-	# Select and show Auto-configured vars file
-	unset -v EASYRSA_NO_VARS EASYRSA_VARS_FILE
+	# Select (or keep if user-specified) and show vars file
+	unset -v EASYRSA_NO_VARS
 
 	if select_vars; then
-		information "\
+		if [ "$EASYRSA_VARS_FILE" = "$EASYRSA_PKI"/vars ]; then
+			information "\
 IMPORTANT: PKI algorithm is $auto_algo${NL}
 Using Easy-RSA Auto-configured 'vars' file:
 * ${EASYRSA_VARS_FILE}${NL}"
+		else
+			information "\
+Using Easy-RSA 'vars' configuration:
+* ${EASYRSA_VARS_FILE}${NL}"
+		fi
 	fi
 } # => init_pki()
 
