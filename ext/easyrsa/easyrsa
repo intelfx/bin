@@ -94,6 +94,8 @@ Certificate & Request options: (these impact cert/req field values)
 Distinguished Name mode:
 
 --dn-mode=MODE  : Distinguished Name mode to use 'cn_only' (Default) or 'org'
+--cn|--cn-only  : Equivalent to '--dn-mode=cn_only'
+--dn|--org      : Equivalent to '--dn-mode=org'
 
 --req-cn=NAME   : Request commonName
 
@@ -7074,6 +7076,14 @@ while :; do
 			;;
 		--dn-mode)
 			export EASYRSA_DN="$val"
+			;;
+		--cn|--cn-only)
+			empty_ok=1
+			export EASYRSA_DN=cn_only
+			;;
+		--dn|--org)
+			empty_ok=1
+			export EASYRSA_DN=org
 			;;
 		--req-cn)
 			export EASYRSA_REQ_CN="$val"
