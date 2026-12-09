@@ -3959,8 +3959,8 @@ Run easyrsa without commands for usage and command help."
 	if [ "$want_ca" ]; then
 		case "$pkcs_type" in
 		p12|p7)
-			# verify_ca_init() here, otherwise not required
-			if verify_ca_init test; then
+			# Only ca.crt is required, not a complete CA
+			if [ -f "$crt_ca" ]; then
 				: # ok
 			else
 				warn "\
