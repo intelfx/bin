@@ -302,6 +302,7 @@ if want perf; then
 		lib=lib/perf \
 		perfexecdir=lib/perf \
 		WERROR=0 \
+		NO_SHELLCHECK=1 \
 		EXTRA_CFLAGS=" ${REMAP_FLAGS[*]} ${EXTRA_FLAGS[*]}" \
 		NO_SDT=1 \
 		BUILD_BPF_SKEL=1 \
