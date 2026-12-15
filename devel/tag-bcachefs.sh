@@ -92,14 +92,15 @@ sync_one_revision() {
 	local tools_ref="$2"
 	local kernel_ref="$3"
 
-	local force_update=0
+	local method=""
 	local arg
 	for arg in "${@:4}"; do
 		case "$arg" in
-		--force-update) force_update=1 ;;
-		*) die "extract_one_revision: invalid arguments: ${*@Q}" ;;
+		--method=rsync|--method=install) method="${arg#--method=}" ;;
+		*) die "sync_one_revision: invalid arguments: ${*@Q}" ;;
 		esac
 	done
+	[[ $method ]] || die "sync_one_revision: no --method: ${*@Q}"
 
 	tools_rev="$(git -C "$BCACHEFS_TOOLS_DIR" rev-parse --short "$tools_ref^{commit}")"
 	kernel_rev_existing="$(git -C "$BCACHEFS_KERNEL_DIR" rev-parse --verify --short "$kernel_ref^{commit}" 2>/dev/null)" || kernel_rev_existing=""
@@ -112,13 +113,44 @@ sync_one_revision() {
 
 	git -C "$BCACHEFS_TOOLS_DIR" checkout -f "$tools_ref"
 	git -C "$BCACHEFS_KERNEL_DIR" checkout -f "${parent_kernel_ref:?}"
-	rsync \
-		-r -lDH --chmod=ugo=rwX --delete-after \
-		--exclude 'util/mean_and_variance_test.c' \
-		"$BCACHEFS_TOOLS_DIR/fs/" "$BCACHEFS_KERNEL_DIR/fs/bcachefs/"
 
-	git update-index --refresh -q &>/dev/null ||:
-	git -C "$BCACHEFS_KERNEL_DIR" add -A fs/bcachefs/
+	local log_paths
+	case "$method" in
+	rsync)
+		rsync \
+			-r -lDH --chmod=ugo=rwX --delete-after \
+			--exclude 'util/mean_and_variance_test.c' \
+			"$BCACHEFS_TOOLS_DIR/fs/" "$BCACHEFS_KERNEL_DIR/fs/bcachefs/"
+
+		git update-index --refresh -q &>/dev/null ||:
+		git -C "$BCACHEFS_KERNEL_DIR" add -A fs/bcachefs/
+		log_paths=( -- fs/ )
+		;;
+	install)
+		# install-to-kernel.sh replaces only the directories it installs now,
+		# so drop everything a previous install has added
+		local stale installed
+		git -C "$BCACHEFS_KERNEL_DIR" diff --name-only --no-renames "${install_base_kernel_ref:?}" HEAD -- fs/ \
+		| awk -F/ 'NF > 2 { print $1 "/" $2 }' \
+		| sort -u \
+		| readarray -t stale
+		if (( ${#stale[@]} )); then
+			git -C "$BCACHEFS_KERNEL_DIR" rm -r -q -- "${stale[@]}"
+		fi
+
+		"$BCACHEFS_TOOLS_DIR/scripts/install-to-kernel.sh" "$BCACHEFS_KERNEL_DIR" \
+		| tee /dev/stderr \
+		| sed -nE 's|^install-to-kernel: copying .* -> (.*)$|\1|p' \
+		| readarray -t installed
+		(( ${#installed[@]} )) || die "install-to-kernel.sh did not report any installed directories"
+
+		# -f: the kernel's .gitignore covers some of the installed files (e.g. *.patch)
+		git -C "$BCACHEFS_KERNEL_DIR" add -A -f -- "${installed[@]}"
+		git -C "$BCACHEFS_KERNEL_DIR" add -A -- fs/Kconfig fs/Makefile
+		# the sources are staged from more than fs/, so name the tip
+		log_paths=()
+		;;
+	esac
 
 	if git -C "$BCACHEFS_KERNEL_DIR" diff-index --quiet --cached HEAD --; then
 		log "tools/$tools_ref ($tools_rev) => no change"
@@ -135,7 +167,7 @@ sync_one_revision() {
 	git -C "$BCACHEFS_TOOLS_DIR" log "$tools_rev" \
 		-1 \
 		--format=$'%h\t%s\n' \
-		-- fs/ \
+		"${log_paths[@]}" \
 	| IFS=$'\t' read -r cc_hash cc_subject
 
 	# reset both author and committer details to make the commit ID deterministic
@@ -188,8 +220,8 @@ done
 # extract_one_revision branch "$BCACHEFS_TOOLS_REMOTE/master" bcachefs-tools/master --force-update
 
 #
-# phase 2: extract releases post v1.38.3, where the userspace tree has everything
-# and we need to maintain the kernel tree by hand
+# phase 2: extract releases post v1.38.3 and pre v1.40.0, where the userspace tree
+# has everything and we need to maintain the kernel tree by hand
 #
 
 git -C "$BCACHEFS_TOOLS_DIR" ls-refs --format '%(refname:short)' 'refs/tags/v*' \
@@ -198,10 +230,34 @@ git -C "$BCACHEFS_TOOLS_DIR" ls-refs --format '%(refname:short)' 'refs/tags/v*' 
 	if ! vergreater "$tag" "v1.38.3"; then
 		continue
 	fi
+	if ! vergreater "v1.40.0" "$tag"; then
+		break
+	fi
 
 	# this is used as the parent of the generated commit
 	parent_kernel_ref="$last_kernel_ref"
-	sync_one_revision tag "$tag" "bcachefs/${tag#v}"
+	sync_one_revision tag "$tag" "bcachefs/${tag#v}" --method=rsync
+	last_tools_ref="$tag"
+	last_kernel_ref="bcachefs/${tag#v}"
+done
+
+#
+# phase 3: extract releases since v1.40.0, where the module is built from several
+# crates besides fs/ and has to be installed with scripts/install-to-kernel.sh
+#
+
+# everything under fs/ that changed since this ref was put there by install-to-kernel.sh
+install_base_kernel_ref="$last_kernel_ref"
+
+git -C "$BCACHEFS_TOOLS_DIR" ls-refs --format '%(refname:short)' 'refs/tags/v*' \
+| sort -V \
+| while IFS='' read -r tag; do
+	if vergreater "v1.40.0" "$tag"; then
+		continue
+	fi
+
+	parent_kernel_ref="$last_kernel_ref"
+	sync_one_revision tag "$tag" "bcachefs/${tag#v}" --method=install
 	last_tools_ref="$tag"
 	last_kernel_ref="bcachefs/${tag#v}"
 done
@@ -209,11 +265,11 @@ done
 # $parent_kernel_ref is inherited from the last iteration of the loop above,
 # such that the last release tag and the last release branch both share a parent
 # (and, given that we create commits deterministically, share the commit as well)
-sync_one_revision branch "$last_tools_ref" bcachefs-tools/release
+sync_one_revision branch "$last_tools_ref" bcachefs-tools/release --method=install
 
 # master is on top of the last release, so advance the parent here
 parent_kernel_ref="$last_kernel_ref"
-sync_one_revision branch "$BCACHEFS_TOOLS_REMOTE/master" bcachefs-tools/master
+sync_one_revision branch "$BCACHEFS_TOOLS_REMOTE/master" bcachefs-tools/master --method=install
 
 # testing is not necessarily on top of master
-sync_one_revision branch "$BCACHEFS_TOOLS_REMOTE/testing" bcachefs-tools/testing
+sync_one_revision branch "$BCACHEFS_TOOLS_REMOTE/testing" bcachefs-tools/testing --method=install
