@@ -82,12 +82,19 @@ Arguments:
 		Otherwise, if the input is a stream, it is buffered into a file
 		and preprocessed to remove any trailing newlines.
 
+		If -F/--file or -G/--gnome is set, -i/-c/--copy is assumed,
+		MODE must be omitted, and FILE (or multiple) must be provided.
+		No other flags may be set.
+
 Options:
 	-t, --tty	Limit operation to terminal clipboard (tmux or OSC 52)
 	-d, --desktop	Limit operation to graphical clipboard (Wayland or X11)
 	-b, --both	Attempt to work with terminal and graphical clipboards
 			in turn	(this option only makes sense with -c/--copy)
 	-R, --raw	Stream input into clipboard directly
+
+	-F, --file      Copy as URI-list for pasting as file
+	-G, --gnome     Copy as GNOME-specific URI-list for pasting as file
 
 	--debug		Trace execution
 EOF
@@ -105,6 +112,8 @@ unset mode_tty
 unset mode_desktop
 unset mode_test
 unset raw
+unset mode_uri
+unset mode_uri_gnome
 
 declare -A skip
 
@@ -122,11 +131,27 @@ while (( $# )); do
 	--test) mode_test=1 ;;
 	-i|-c|--copy) op=copy ;;
 	-o|-p|--paste) op=paste ;;
+	-F|--file) mode_uri=1 ;;
+	-G|--gnome) mode_uri_gnome=1 ;;
 	-*) usage "invalid flag: ${1@Q}" ;;
 	*) break ;;
 	esac
 	shift
 done
+
+if [[ ${mode_uri+set} || ${mode_uri_gnome+set} ]]; then
+	if ! [[ ${op+set} ]]; then
+		op=copy
+	elif [[ $op != copy ]]; then
+		usage "-o/-p/--paste does not make sense in URI-list mode"
+	fi
+	if ! (( $# )); then
+		usage "FILE(s) are required in URI-list mode"
+	fi
+	raw=1  # suppress handling of stdin / $file
+	files=( "$@" )
+	shift "$#"
+fi
 
 if (( $# )) && [[ ! ${op+set} ]]; then
 	case "$1" in
@@ -154,7 +179,7 @@ if [[ ! ${file+set} && ! ${op+set} ]]; then
 	fi
 fi
 
-if (( mode_test + mode_both + mode_tty + mode_desktop > 1 )); then
+if (( mode_test + mode_both + mode_tty + mode_desktop + mode_uri + mode_uri_gnome > 1 )); then
 	die "multiple clipboard types specified"
 fi
 
@@ -244,6 +269,18 @@ run_wl_clipboard() {
 	case "$op" in
 	copy) set_trace; exec wl-copy ;;
 	paste) set_trace; exec wl-paste ;;
+	*) die "internal error" ;;
+	esac
+}
+
+run_wl_clipboard_ex() {
+	if [[ ${skip[wl]+set} ]]; then
+		dbg "skipping wl-clipboard"
+		return 1
+	fi
+
+	case "$op" in
+	copy) set_trace; exec wl-copy "$@" ;;
 	*) die "internal error" ;;
 	esac
 }
@@ -345,6 +382,38 @@ run_osc52() {
 	exit
 }
 
+run_uri_list() {
+	local -a uri_list
+
+	python3 -c \
+		'import sys, pathlib; sys.stdout.write("".join(pathlib.Path(p).resolve().as_uri() + "\r\n" for p in sys.argv[1:]))' \
+		"${files[@]}" \
+	| readarray -t uri_list
+
+
+	if [[ ${WAYLAND_DISPLAY+set} ]] && command -v wl-copy wl-paste &>/dev/null; then
+		printf '%s\n' "${uri_list[@]}" | run_wl_clipboard_ex -t text/uri-list
+	fi
+
+	return 1
+}
+
+run_uri_list_gnome() {
+	local -a uri_list
+
+	python3 -c \
+		'import sys, pathlib; sys.stdout.write("".join(pathlib.Path(p).resolve().as_uri() + "\r\n" for p in sys.argv[1:]))' \
+		"${files[@]}" \
+	| readarray -t uri_list
+
+
+	if [[ ${WAYLAND_DISPLAY+set} ]] && command -v wl-copy wl-paste &>/dev/null; then
+		printf '%s\n' copy "${uri_list[@]}" | run_wl_clipboard_ex -t x-special/gnome-copied-files
+	fi
+
+	return 1
+}
+
 run_desktop() {
 	if [[ ${WAYLAND_DISPLAY+set} ]] && command -v wl-copy wl-paste &>/dev/null; then
 		run_wl_clipboard ||:
@@ -409,6 +478,14 @@ if [[ $op == copy && ! ${raw+set} ]]; then
 fi
 
 fail=1
+
+if [[ ${mode_uri+set} ]]; then
+	run_uri_list && fail=0 ||:
+fi
+
+if [[ ${mode_gnome+set} ]]; then
+	run_uri_list_gnome && fail=0 ||:
+fi
 
 if [[ ${mode_test+set} ]]; then
 	run_test && fail=0 ||:
