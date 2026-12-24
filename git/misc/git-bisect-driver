@@ -1,0 +1,137 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+
+# shellcheck source=../../lib/lib.sh
+. lib.sh
+
+_usage() {
+	cat <<EOF
+Usage: git bisect run ${0##*/} [-p PATCH-CMD [-c CLEANUP-CMD]] [-b BUILD-CMD] [-t TEST-CMD [-s CODE[,CODE...]]]
+
+Commands are executed using \`bash -c\`, in the following order:
+
+  -p|--patch CMD        Patch the checked out revision (skip revision on failure)
+  -b|--build CMD        Build or prepare the revision (skip revision on failure)
+  -t|--test CMD         Test the revision (good if successful, bad on failure)
+
+Other options:
+
+  -c|--cleanup CMD      Undo the effects of --patch (executed on any exit, failures are ignored)
+                        Default: \`git reset --hard\` to the original revision.
+                        This does not remove untracked files, so if the patch adds
+                        new files, use e.g. \`git apply --index\`.
+  -s|--skip-codes CODE[,CODE...]
+                        Exit codes of --test that mean "skip revision" rather than "bad"
+  -h|--help             Show this message
+
+Exit codes:
+  0                     good
+  1                     bad
+  125                   skip
+  255                   usage or internal error, or interrupted (aborts the bisection)
+EOF
+}
+
+
+#
+# exit handling
+#
+
+# Any exit that does not go through finish() must abort the bisection
+# instead of marking the revision as bad.
+RC=255
+CLEANUP=0
+
+finish() {
+	RC="$1"
+	exit
+}
+
+on_exit() {
+	if (( CLEANUP )); then
+		log "Cleaning up"
+		if [[ $ARG_CLEANUP ]]; then
+			bash -c "$ARG_CLEANUP" || true
+		else
+			git reset --hard "$HEAD" || true
+		fi
+	fi
+	exit "$RC"
+}
+
+eval "$(globaltraps)"
+ltrap on_exit
+
+
+#
+# args
+#
+
+declare -A _args=(
+	[-h\|--help]=ARG_USAGE
+	[-p\|--patch:]=ARG_PATCH
+	[-c\|--cleanup:]=ARG_CLEANUP
+	[-b\|--build:]=ARG_BUILD
+	[-t\|--test:]=ARG_TEST
+	[-s\|--skip-codes:]="ARG_SKIP_CODES split=, append"
+)
+parse_args _args "$@" || usage
+[[ ! $ARG_USAGE ]] || usage
+
+[[ $ARG_PATCH || $ARG_BUILD || $ARG_TEST ]] || usage "at least one of --patch, --build, --test is required"
+[[ $ARG_PATCH || ! $ARG_CLEANUP ]] || usage "--cleanup requires --patch"
+[[ $ARG_TEST || ! ${ARG_SKIP_CODES+set} ]] || usage "--skip-codes requires --test"
+
+for code in "${ARG_SKIP_CODES[@]}"; do
+	[[ $code =~ ^[1-9][0-9]{0,2}$ ]] && (( code <= 255 )) || usage "invalid exit code: ${code@Q}"
+done
+
+
+#
+# main
+#
+
+if [[ $ARG_PATCH ]]; then
+	HEAD="$(git rev-parse --verify HEAD)"
+
+	# the default cleanup would destroy any preexisting changes
+	if [[ ! $ARG_CLEANUP ]]; then
+		git update-index -q --ignore-submodules --refresh >/dev/null || true
+		git diff-index --quiet --ignore-submodules HEAD -- || die "Uncommitted changes present, refusing to patch"
+	fi
+
+	log "Patching: $ARG_PATCH"
+	CLEANUP=1
+	bash -c "$ARG_PATCH" && rc=0 || rc=$?
+	if (( rc )); then
+		err "Patching failed (rc=$rc), skipping"
+		finish 125
+	fi
+fi
+
+if [[ $ARG_BUILD ]]; then
+	log "Building: $ARG_BUILD"
+	bash -c "$ARG_BUILD" && rc=0 || rc=$?
+	if (( rc )); then
+		err "Build failed (rc=$rc), skipping"
+		finish 125
+	fi
+fi
+
+if [[ $ARG_TEST ]]; then
+	log "Testing: $ARG_TEST"
+	bash -c "$ARG_TEST" && rc=0 || rc=$?
+	if (( rc )); then
+		if in_array "$rc" "${ARG_SKIP_CODES[@]}"; then
+			err "Test failed to build (rc=$rc), skipping"
+			finish 125
+		fi
+		err "Test failed (rc=$rc)"
+		finish 1
+	fi
+	log "Test succeeded"
+fi
+
+finish 0
