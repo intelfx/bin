@@ -11,7 +11,7 @@ libsh_export_log
 # definitions
 #
 
-POOL_NAME=tank
+POOL_NAME=tmp
 POOL_DEVICES=(
 	/dev/disk/by-id/nvme-Samsung_SSD_990_PRO_2TB_S7PJNJ0L107220F_1
 )
