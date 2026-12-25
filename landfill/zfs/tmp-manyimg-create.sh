@@ -23,9 +23,10 @@ POOL_CREATE_OPTS=(
 
 TEST_SIZE=100G
 TEST_BS=(4k 16k 64k)
+TEST_IMG_TYPES=(vol img qcow2)
+TEST_IMG_NR=1  # per type and block size
 TEST_DATASET_ROOT="${POOL_NAME}/VM2"
 TEST_MOUNTPOINT_ROOT="/srv/vm2"
-TEST_ZVOL_ROOT="/dev/zvol/${TEST_DATASET_ROOT}"
 
 #
 # functions
@@ -150,9 +151,94 @@ with_qcow2() {
 	"$cmd" "$nbd_path" "${args[@]}"
 }
 
+# enumerate all images to be created
+# stdout: `<type> <bs> <name>` per image
+list_images() {
+	local type bs name i
+
+	for type in "${TEST_IMG_TYPES[@]}"; do
+		if ! [[ $type == @(vol|img|qcow2) ]]; then
+			die "Invalid image type in TEST_IMG_TYPES: ${type@Q}"
+		fi
+	done
+	if ! [[ $TEST_IMG_NR =~ ^[1-9][0-9]*$ ]]; then
+		die "Invalid TEST_IMG_NR: ${TEST_IMG_NR@Q}"
+	fi
+
+	for bs in "${TEST_BS[@]}"; do
+		for type in "${TEST_IMG_TYPES[@]}"; do
+			for (( i = 1; i <= TEST_IMG_NR; ++i )); do
+				name="$bs"
+				if (( TEST_IMG_NR > 1 )); then
+					name+="-$i"
+				fi
+				echo "$type $bs $name"
+			done
+		done
+	done
+}
+
+create_image() {
+	local type="$1"
+	local bs="$2"
+	local name="$3"
+
+	local dataset="${TEST_DATASET_ROOT}/${type}/test-${name}"
+	local dir="${TEST_MOUNTPOINT_ROOT}/${type}/test-${name}"
+
+	case "$type" in
+	vol)
+		zfs create -p \
+			-V "$TEST_SIZE" \
+			-o volblocksectorsize=4096 \
+			-o volblocksize="$bs" \
+			"$dataset"
+		;;
+	img)
+		zfs create -p -o recordsize="$bs" "$dataset"
+		truncate -s "$TEST_SIZE" "$dir/file.img"
+		;;
+	qcow2)
+		# enclosing recordsize must be aligned with qcow2 _subcluster_ size, of which there are 32 per cluster
+		local cluster_size
+		cluster_size="$(bscalcq -k "$bs * 32")k"
+
+		zfs create -p -o recordsize="$bs" "$dataset"
+		qemu-img create \
+			-f qcow2 \
+			-o preallocation=off,extended_l2=on,cluster_size="$cluster_size" \
+			"$dir/file.qcow2" \
+			"$TEST_SIZE"
+		;;
+	esac
+}
+
+# run a command with an image attached as a block device in an appropriate way
+with_image() {
+	local type="$1"
+	local name="$2"
+	shift 2
+
+	local dataset="${TEST_DATASET_ROOT}/${type}/test-${name}"
+	local dir="${TEST_MOUNTPOINT_ROOT}/${type}/test-${name}"
+
+	case "$type" in
+	vol) with_zvol "/dev/zvol/${dataset}" "$@" ;;
+	img) with_loopdev "${dir}/file.img" "$@" ;;
+	qcow2) with_qcow2 "${dir}/file.qcow2" "$@" ;;
+	esac
+}
+
 #
 # main
 #
+
+# validate configuration before destroying anything
+images="$(list_images)"
+if ! [[ $images ]]; then
+	die "No images to create, check TEST_IMG_TYPES and TEST_BS"
+fi
+readarray -t IMAGES <<<"$images"
 
 eval "$(globaltraps)"
 set -x
@@ -171,65 +257,25 @@ zfs create -p \
 	-o mountpoint="${TEST_MOUNTPOINT_ROOT}" \
 	"${TEST_DATASET_ROOT}"
 
-par1 zfs create -p \
-	::: "${TEST_DATASET_ROOT}"/{img,qcow2,vol}
-
 # Create test images
-for bs in "${TEST_BS[@]}"; do
-	# enclosing recordsize must be aligned with qcow2 _subcluster_ size, of which there are 32 per cluster
-	QCOW2_CLUSTER_SIZE="$(bscalcq -k "${bs} * 32")k"
-
-	par1 zfs create -p \
-		-o recordsize="${bs}" \
-		::: "${TEST_DATASET_ROOT}"/{img,qcow2}/"test-${bs}"
-	zfs create -p \
-		-V "${TEST_SIZE}" \
-		-o volblocksectorsize=4096 \
-		-o volblocksize="${bs}" \
-		"${TEST_DATASET_ROOT}/vol/test-${bs}"
-	truncate -s "${TEST_SIZE}" \
-		"${TEST_MOUNTPOINT_ROOT}/img/test-${bs}/file.img"
-	qemu-img create -f qcow2 -o preallocation=off,extended_l2=on,cluster_size="${QCOW2_CLUSTER_SIZE}" \
-		"${TEST_MOUNTPOINT_ROOT}/qcow2/test-${bs}/file.qcow2" "${TEST_SIZE}"
+for image in "${IMAGES[@]}"; do
+	read -r type bs name <<<"$image"
+	create_image "$type" "$bs" "$name"
 done
 zfs snapshot -r "${TEST_DATASET_ROOT}@0"
 
 # Partition test images
-for bs in "${TEST_BS[@]}"; do
-	ZVOL_PATH="${TEST_ZVOL_ROOT}/vol/test-${bs}"
-	IMG_PATH="${TEST_MOUNTPOINT_ROOT}/img/test-${bs}/file.img"
-	QCOW2_PATH="${TEST_MOUNTPOINT_ROOT}/qcow2/test-${bs}/file.qcow2"
-
-	with_zvol \
-		"${ZVOL_PATH}" \
-		partition_one "test-vol-${bs}"
-
-	with_loopdev \
-		"${IMG_PATH}" \
-		partition_one "test-img-${bs}"
-
-	with_qcow2 \
-		"${QCOW2_PATH}" \
-		partition_one "test-qcow2-${bs}"
+for image in "${IMAGES[@]}"; do
+	read -r type bs name <<<"$image"
+	with_image "$type" "$name" \
+		partition_one "test-$type-$name"
 done
 zfs snapshot -r "${TEST_DATASET_ROOT}@0part"
 
 # Format test images
-for bs in "${TEST_BS[@]}"; do
-	ZVOL_PATH="${TEST_ZVOL_ROOT}/vol/test-${bs}"
-	IMG_PATH="${TEST_MOUNTPOINT_ROOT}/img/test-${bs}/file.img"
-	QCOW2_PATH="${TEST_MOUNTPOINT_ROOT}/qcow2/test-${bs}/file.qcow2"
-
-	with_zvol \
-		"${ZVOL_PATH}" \
-		format_one_ntfs "test-vol-${bs}" "${bs}"
-
-	with_loopdev \
-		"${IMG_PATH}" \
-		format_one_ntfs "test-img-${bs}" "${bs}"
-
-	with_qcow2 \
-		"${QCOW2_PATH}" \
-		format_one_ntfs "test-qcow2-${bs}" "${bs}"
+for image in "${IMAGES[@]}"; do
+	read -r type bs name <<<"$image"
+	with_image "$type" "$name" \
+		format_one_ntfs "test-$type-$name" "$bs"
 done
 zfs snapshot -r "${TEST_DATASET_ROOT}@fs"
