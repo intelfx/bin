@@ -75,7 +75,8 @@ with_zvol() {
 	cmd="$1"
 	args=( "${@:2}" )
 
-	if ! [[ -b "$disk" ]]; then
+	# /dev/zvol symlinks are created asynchronously
+	if ! udevadm wait --timeout=10 "$disk"; then
 		die "Zvol @ ${disk@Q} does not exist, aborting"
 	fi
 
