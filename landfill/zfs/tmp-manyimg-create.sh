@@ -21,6 +21,127 @@ POOL_CREATE_OPTS=(
 	-O checksum=sha256
 )
 
+#
+# functions
+#
+
+_enforce_4kn() {
+	local disk="$1"
+
+	local ss
+	ss="$(blockdev --getss "$disk")"
+	if (( ss != 4096 )); then
+		die "Block device @ ${disk@Q} is not 4Kn (sector size $ss, expected 4096), aborting"
+	fi
+}
+
+partition_one() {
+	local disk="$1"
+	local partlabel="$2"
+
+	sgdisk \
+		--new=1:0:0 \
+		--typecode=1:0700 \
+		--change-name=1:"$partlabel" \
+		"$disk"
+}
+
+format_one_ntfs() {
+	local disk="$1"  # unused
+	local partlabel="$2"
+	local bs="$3"
+	local -a opts=( "${@:4}" )
+
+	mkfs.ntfs \
+		-Q \
+		-c "$(bscalcq -b "$bs")" \
+		-L "$partlabel" \
+		"${opts[@]}" \
+		"/dev/disk/by-partlabel/$partlabel" \
+		# EOL
+}
+
+with_zvol() {
+	local disk="$1"
+	shift 1
+
+	local cmd args=()
+	cmd="$1"
+	args=( "${@:2}" )
+
+	if ! [[ -b "$disk" ]]; then
+		die "Zvol @ ${disk@Q} does not exist, aborting"
+	fi
+
+	# zvol is pre-created, but still trigger and wait on it for uniformity
+	udevadm trigger --settle "$disk"
+
+	_enforce_4kn "$disk"
+
+	"$cmd" "$disk" "${args[@]}"
+}
+
+with_loopdev() {
+	eval "$(ltraps)"
+
+	local path="$1"
+	shift 1
+
+	local cmd args=()
+	cmd="$1"
+	args=( "${@:2}" )
+
+	if ! [[ -f "$path" ]]; then
+		die "Loopback image file @ ${path@Q} does not exist, aborting"
+	fi
+
+	# Access raw image file via loopback device (this is the only way to enforce 4096-byte LBA)
+	local loopdev_path
+	loopdev_path="$(
+		losetup -Pf --show -b 4096 "$path"
+	)"
+	ltrap "losetup -d ${loopdev_path@Q}"
+	udevadm trigger --settle "$loopdev_path"
+
+	_enforce_4kn "$loopdev_path"
+
+	"$cmd" "$loopdev_path" "${args[@]}"
+}
+
+with_qcow2() {
+	eval "$(ltraps)"
+
+	local path="$1"
+	shift 1
+
+	local cmd args=()
+	cmd="$1"
+	args=( "${@:2}" )
+
+	if ! [[ -f "$path" ]]; then
+		die "Qcow2 image file @ ${path@Q} does not exist, aborting"
+	fi
+
+	# Access qcow2 by attaching it to a nbd device
+	# NOTE: cannot use `qemu-nbd -c` because it lacks the option to set LBA size; serve and connect separately
+	local nbd_path
+	nbd_path=/dev/nbd0 # HACK
+	local qemu_nbd_pid
+	qemu-nbd \
+		-k "$path.sock" \
+		--discard=unmap \
+		--detect-zeroes=unmap \
+		"$path" & qemu_nbd_pid=$!
+	ltrap "kill $qemu_nbd_pid && wait $qemu_nbd_pid"
+	sleep 0.1 # HACK
+	nbd-client -unix "$path.sock" "$nbd_path" -b 4096
+	ltrap "nbd-client -d ${nbd_path@Q}"
+	udevadm trigger --settle "$nbd_path"
+
+	_enforce_4kn "$nbd_path"
+
+	"$cmd" "$nbd_path" "${args[@]}"
+}
 
 #
 # main
@@ -78,46 +199,17 @@ for bs in "${TEST_BS[@]}"; do
 	IMG_PATH="${TEST_MOUNTPOINT_ROOT}/img/test-${bs}/file.img"
 	QCOW2_PATH="${TEST_MOUNTPOINT_ROOT}/qcow2/test-${bs}/file.qcow2"
 
-	ss="$(blockdev --getss "${ZVOL_PATH}")"
-	if (( ss != 4096 )); then
-		die "Created zvol @ ${ZVOL_PATH@Q} is not 4Kn (sector size $ss, expected 4096), aborting"
-	fi
+	with_zvol \
+		"${ZVOL_PATH}" \
+		partition_one "test-vol-${bs}"
 
-	sgdisk \
-		--new=1:0:0 \
-		--typecode=1:0700 \
-		--change-name=1:"test-vol-${bs}" \
-		"${ZVOL_PATH}"
+	with_loopdev \
+		"${IMG_PATH}" \
+		partition_one "test-img-${bs}"
 
-	# Partition raw image file via loopback device (this is the only way to enforce 4096-byte LBA)
-	IMG_LOOP_PATH="$(
-		losetup -Pf --show -b 4096 "${IMG_PATH}"
-	)"
-	ltrap "losetup -d ${IMG_LOOP_PATH@Q}"
-	sgdisk \
-		--new=1:0:0 \
-		--typecode=1:0700 \
-		--change-name=1:"test-img-${bs}" \
-		"${IMG_LOOP_PATH}"
-	lruntrap
-
-	# Partition qcow2 by attaching it to a nbd device
-	# NOTE: cannot use `qemu-nbd -c` because it lacks the option to set LBA size; serve and connect separately
-	qemu-nbd \
-		-k "${QCOW2_PATH}.sock" \
-		--discard=unmap \
-		--detect-zeroes=unmap \
-		"${QCOW2_PATH}" & qemu_nbd_pid=$!
-	sleep 0.1 # HACK
-	nbd-client -unix "${QCOW2_PATH}.sock" /dev/nbd0 -b 4096
-	ltrap "nbd-client -d /dev/nbd0; kill $qemu_nbd_pid"
-	udevadm trigger --settle /dev/nbd0
-	sgdisk \
-		--new=1:0:0 \
-		--typecode=1:0700 \
-		--change-name=1:"test-qcow2-${bs}" \
-		"/dev/nbd0"
-	lruntrap
+	with_qcow2 \
+		"${QCOW2_PATH}" \
+		partition_one "test-qcow2-${bs}"
 done
 zfs snapshot -r "${TEST_DATASET_ROOT}@0part"
 
@@ -127,28 +219,16 @@ for bs in "${TEST_BS[@]}"; do
 	IMG_PATH="${TEST_MOUNTPOINT_ROOT}/img/test-${bs}/file.img"
 	QCOW2_PATH="${TEST_MOUNTPOINT_ROOT}/qcow2/test-${bs}/file.qcow2"
 
-	mkfs.ntfs -Q -c "$(bscalcq -b "${bs}")" -L "test-vol-${bs}" "/dev/disk/by-partlabel/test-vol-${bs}"
+	with_zvol \
+		"${ZVOL_PATH}" \
+		format_one_ntfs "test-vol-${bs}" "${bs}"
 
-	# Format raw image file via loopback device (this is the only way to enforce 4096-byte LBA)
-	IMG_LOOP_PATH="$(
-		losetup -Pf --show -b 4096 "${IMG_PATH}"
-	)"
-	ltrap "losetup -d ${IMG_LOOP_PATH@Q}"
-	mkfs.ntfs -Q -c "$(bscalcq -b "${bs}")" -L "test-img-${bs}" "/dev/disk/by-partlabel/test-img-${bs}"
-	lruntrap
+	with_loopdev \
+		"${IMG_PATH}" \
+		format_one_ntfs "test-img-${bs}" "${bs}"
 
-	# Format qcow2 by attaching it to a nbd device
-	# NOTE: cannot use `qemu-nbd -c` because it lacks the option to set LBA size; serve and connect separately
-	qemu-nbd \
-		-k "${QCOW2_PATH}.sock" \
-		--discard=unmap \
-		--detect-zeroes=unmap \
-		"${QCOW2_PATH}" & qemu_nbd_pid=$!
-	sleep 0.1 # HACK
-	nbd-client -unix "${QCOW2_PATH}.sock" /dev/nbd0 -b 4096
-	ltrap "nbd-client -d /dev/nbd0; kill $qemu_nbd_pid"
-	udevadm trigger --settle /dev/nbd0
-	mkfs.ntfs -Q -c "$(bscalcq -b "${bs}")" -L "test-qcow2-${bs}" "/dev/disk/by-partlabel/test-qcow2-${bs}"
-	lruntrap
+	with_qcow2 \
+		"${QCOW2_PATH}" \
+		format_one_ntfs "test-qcow2-${bs}" "${bs}"
 done
 zfs snapshot -r "${TEST_DATASET_ROOT}@fs"
