@@ -21,6 +21,12 @@ POOL_CREATE_OPTS=(
 	-O checksum=sha256
 )
 
+TEST_SIZE=100G
+TEST_BS=(4k 16k 64k)
+TEST_DATASET_ROOT="${POOL_NAME}/VM2"
+TEST_MOUNTPOINT_ROOT="/srv/vm2"
+TEST_ZVOL_ROOT="/dev/zvol/${TEST_DATASET_ROOT}"
+
 #
 # functions
 #
@@ -159,12 +165,6 @@ zpool create \
 	# EOL
 
 zfs_allow_create "${POOL_NAME}" intelfx
-
-TEST_SIZE=100G
-TEST_BS=(4k 16k 64k)
-TEST_DATASET_ROOT="${POOL_NAME}/VM2"
-TEST_MOUNTPOINT_ROOT="/srv/vm2"
-TEST_ZVOL_ROOT="/dev/zvol/${TEST_DATASET_ROOT}"
 
 zfs create -p \
 	-o mountpoint="${TEST_MOUNTPOINT_ROOT}" \
