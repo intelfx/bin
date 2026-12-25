@@ -62,6 +62,7 @@ for bs in "${TEST_BS[@]}"; do
 		::: "${TEST_DATASET_ROOT}"/{img,qcow2}/"test-${bs}"
 	zfs create -p \
 		-V "${TEST_SIZE}" \
+		-o volblocksectorsize=4096 \
 		-o volblocksize="${bs}" \
 		"${TEST_DATASET_ROOT}/vol/test-${bs}"
 	truncate -s "${TEST_SIZE}" \
@@ -79,7 +80,7 @@ for bs in "${TEST_BS[@]}"; do
 
 	ss="$(blockdev --getss "${ZVOL_PATH}")"
 	if (( ss != 4096 )); then
-		die "Created zvol @ ${ZVOL_PATH@Q} is not 4Kn (sector size $ss, expected 4096), aborting -- check /sys/module/zfs/parameters/zvol_use_4kn"
+		die "Created zvol @ ${ZVOL_PATH@Q} is not 4Kn (sector size $ss, expected 4096), aborting"
 	fi
 
 	sgdisk \
