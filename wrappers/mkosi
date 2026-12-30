@@ -1,0 +1,56 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+
+mkosi_cmd=(
+	/usr/bin/mkosi
+)
+
+mkosi_all_dirs=0
+while (( $# )); do
+	case "$1" in
+	--my) mkosi_all_dirs=1 ;;
+	*) break ;;
+	esac
+	shift
+done
+
+if [[ ${MKOSI_CACHE_DIRECTORY+set} ]]; then
+	unset XDG_CACHE_HOME
+	export CACHE_DIRECTORY="$MKOSI_CACHE_DIRECTORY"
+fi
+
+if [[ ${MKOSI_WORKSPACE_DIRECTORY+set} ]]; then
+	mkdir -pv "$MKOSI_WORKSPACE_DIRECTORY"
+	workspace="$(mktemp --tmpdir="$MKOSI_WORKSPACE_DIRECTORY" -d "XXXXXX")"
+	mkosi_cmd+=(
+		--workspace-directory="$(realpath -q "$workspace")"
+	)
+fi
+
+if [[ ${MKOSI_PKGCACHE_DIRECTORY+set} ]]; then
+	mkdir -pv "$MKOSI_PKGCACHE_DIRECTORY"
+	mkosi_cmd+=(
+		--package-cache-dir="$(realpath -q "$MKOSI_PKGCACHE_DIRECTORY")"
+	)
+fi
+
+# do not override these by default
+
+if (( mkosi_all_dirs )) && [[ ${MKOSI_BUILD_DIRECTORY+set} ]]; then
+	mkdir -pv "$MKOSI_BUILD_DIRECTORY"
+	mkosi_cmd+=(
+		--build-directory="$MKOSI_BUILD_DIRECTORY"
+	)
+fi
+
+if (( mkosi_all_dirs )) && [[ ${MKOSI_OUTPUT_DIRECTORY+set} ]]; then
+	mkdir -pv "$MKOSI_OUTPUT_DIRECTORY"
+	mkosi_cmd+=(
+		--output-directory="$MKOSI_OUTPUT_DIRECTORY"
+	)
+fi
+
+set -x
+exec "${mkosi_cmd[@]}" "$@"
